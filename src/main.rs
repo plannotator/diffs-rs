@@ -29,7 +29,7 @@ use diffs_rs::{
     model::Document,
     storage,
     text::safe_text,
-    theme::Appearance,
+    theme::{Appearance, CustomTheme},
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
@@ -48,6 +48,10 @@ struct Cli {
     layout: Layout,
     #[arg(long, value_enum, default_value = "dark", global = true)]
     theme: Appearance,
+    /// Color the diff with a VS Code or Shiki theme file instead of the built-in theme. Set
+    /// --theme to its kind, dark or light.
+    #[arg(long, global = true, value_name = "FILE")]
+    theme_file: Option<PathBuf>,
     /// Show changed files, including for a single-file patch.
     #[arg(long, global = true, conflicts_with = "no_sidebar")]
     sidebar: bool,
@@ -326,6 +330,13 @@ fn run(cli: Cli) -> Result<i32> {
             ..Options::default()
         };
         let mut engine = Engine::open(input, options, wake.clone())?;
+        if let Some(path) = &cli.theme_file {
+            let json = std::fs::read_to_string(path)
+                .with_context(|| format!("Could not read the theme file {}", path.display()))?;
+            let theme = CustomTheme::from_json(&json)
+                .with_context(|| format!("{} is not a theme diffs can use", path.display()))?;
+            engine.set_theme(Some(theme))?;
+        }
         // The viewer scrolls sideways itself, so a reflow keeps the text being read in view.
         engine.set_keep_text_in_view(true);
         let mut reading = reading_ui::Reading::new(wake.clone());

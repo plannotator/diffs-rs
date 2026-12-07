@@ -283,11 +283,22 @@ struct Pending {
     request: Option<Request<LineId>>,
     /// How replies to the next request emphasize changed text.
     inline: crate::engine::InlineChanges,
+    /// The theme replies are colored with, in place of the built-in one.
+    theme: Option<Arc<theme::CustomTheme>>,
     #[cfg(feature = "owner-census")]
     census: Option<crate::owner_census::Request>,
     generation: u64,
     closed: bool,
 }
+
+/// A request as the worker takes it: its generation, and how its replies mark changed text
+/// and which theme colors them.
+type Taken = (
+    u64,
+    Request<LineId>,
+    crate::engine::InlineChanges,
+    Option<Arc<theme::CustomTheme>>,
+);
 
 struct Mailbox {
     pending: Mutex<Pending>,
@@ -315,6 +326,12 @@ impl Worker {
     /// with it so that replies computed the other way are discarded.
     pub(crate) fn set_inline_changes(&self, mode: crate::engine::InlineChanges) {
         self.requests.lock().inline = mode;
+    }
+
+    /// Colors replies to requests from now on with `theme`, or the built-in theme with `None`.
+    /// Bump the epoch with it so that replies colored with the old theme are discarded.
+    pub(crate) fn set_theme(&self, theme: Option<Arc<theme::CustomTheme>>) {
+        self.requests.lock().theme = theme;
     }
 
     pub fn try_reply(&self) -> Result<anyhow::Result<Reply>, mpsc::TryRecvError> {
@@ -396,14 +413,19 @@ impl Mailbox {
         &self,
         #[cfg(feature = "owner-census")] syntaxes: &syntect::parsing::SyntaxSet,
         #[cfg(feature = "owner-census")] inspect: impl Fn() -> serde_json::Value,
-    ) -> Option<(u64, Request<LineId>, crate::engine::InlineChanges)> {
+    ) -> Option<Taken> {
         let mut pending = self.lock();
         loop {
             if pending.closed {
                 return None;
             }
             if let Some(request) = pending.request.take() {
-                return Some((pending.generation, request, pending.inline));
+                return Some((
+                    pending.generation,
+                    request,
+                    pending.inline,
+                    pending.theme.clone(),
+                ));
             }
             #[cfg(feature = "owner-census")]
             if let Some(census) = pending.census.take() {
@@ -479,7 +501,7 @@ pub fn start(wake: mpsc::SyncSender<()>) -> Worker {
         let mut continuation: Option<Continuation> = None;
         let mut full = full_source::Replay::default();
         let mut checkpoints = Checkpoints::new();
-        'requests: while let Some((generation, request, inline)) = input.take(
+        'requests: while let Some((generation, request, inline, custom)) = input.take(
             #[cfg(feature = "owner-census")]
             &syntaxes,
             #[cfg(feature = "owner-census")]
@@ -489,7 +511,7 @@ pub fn start(wake: mpsc::SyncSender<()>) -> Worker {
             let mut work = RequestWork::new(generation, request.epoch, &request.ids);
             #[cfg(feature = "delivery-trace")]
             let theme_start = Instant::now();
-            let Ok((_, theme)) = theme::load(request.appearance) else {
+            let Ok((_, theme)) = theme::load_with(request.appearance, custom.as_deref()) else {
                 #[cfg(feature = "delivery-trace")]
                 {
                     work.summary.theme.record(theme_start);

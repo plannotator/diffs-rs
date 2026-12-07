@@ -13,6 +13,7 @@ use diffs_rs::{
         Marker, Options, Side, SidebarPreference,
     },
     reading::SourceRange,
+    theme::CustomTheme,
 };
 use ratatui::{
     Terminal,
@@ -823,6 +824,110 @@ fn terminal_background_draws_plain_text_and_context_in_the_terminal_colors() {
         let path = host.directory.path().join("review.patch");
         host.engine.replace(Input::Patch(path)).unwrap();
     }
+}
+
+// A theme file the way VS Code and Shiki write them: no Git colors (the gutter ones stand in),
+// and a first token entry with no scope.
+const THEME: &str = r##"{
+  "colors": {
+    "editor.background": "#101020",
+    "editor.foreground": "#e0e0e0",
+    "editorGutter.addedBackground": "#00ff00",
+    "editorGutter.deletedBackground": "#ff0000",
+    "terminal.ansiBlue": "#0000ff"
+  },
+  "tokenColors": [
+    { "settings": { "foreground": "#e0e0e0" } },
+    { "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd" } }
+  ]
+}"##;
+
+#[test]
+fn a_theme_file_colors_the_diff_until_unset_and_survives_replacement() {
+    let mut host = Host::new();
+    let area = host.area;
+    let keyword = Color::Rgb(0xab, 0x12, 0xcd);
+    let fgs = |buffer: &Buffer, y: u16| -> Vec<Color> {
+        (area.x..area.right()).map(|x| buffer[(x, y)].fg).collect()
+    };
+    let bgs = |buffer: &Buffer, y: u16| -> Vec<Color> {
+        (area.x..area.right()).map(|x| buffer[(x, y)].bg).collect()
+    };
+    let buffer = host.settle();
+    let built_in_added = bgs(&buffer, find(&buffer, area, "let extra = true;"));
+    host.engine
+        .set_theme(Some(CustomTheme::from_json(THEME).unwrap()))
+        .unwrap();
+    assert!(host.engine.needs_draw());
+    for replaced in [false, true] {
+        let buffer = host.settle();
+        // The syntax takes the theme's keyword color.
+        let row = find(&buffer, area, "fn start() {}");
+        assert!(fgs(&buffer, row).contains(&keyword), "{replaced}");
+        // An added line is tinted from the theme's (gutter) green, not the built-in one.
+        let added = bgs(&buffer, find(&buffer, area, "let extra = true;"));
+        assert_ne!(added, built_in_added, "{replaced}");
+        let path = host.directory.path().join("review.patch");
+        host.engine.replace(Input::Patch(path)).unwrap();
+    }
+    host.engine.set_theme(None).unwrap();
+    let buffer = host.settle();
+    let row = find(&buffer, area, "fn start() {}");
+    assert!(!fgs(&buffer, row).contains(&keyword));
+    assert_eq!(
+        bgs(&buffer, find(&buffer, area, "let extra = true;")),
+        built_in_added
+    );
+}
+
+#[test]
+fn a_theme_file_without_the_diffs_colors_takes_the_built_in_ones() {
+    // As in VS Code's Dark+ and Shiki's GitHub and Night Owl themes: no Git, gutter or
+    // terminal colors, a list and a null among the colors, and a token color that is not one.
+    // Its background and text are the built-in theme's, so the added lines' tint is too.
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": {
+            "editor.background": "#0a0a0a",
+            "editor.foreground": "#fafafa",
+            "symbolIcon.constantForeground": ["#aff5b4", "#7ee787"],
+            "editor.findRangeHighlightBackground": null
+          },
+          "tokenColors": [{ "scope": "comment", "settings": { "foreground": "inherit" } }]
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    let bgs = |buffer: &Buffer, y: u16| -> Vec<Color> {
+        (area.x..area.right()).map(|x| buffer[(x, y)].bg).collect()
+    };
+    let buffer = host.settle();
+    let built_in = bgs(&buffer, find(&buffer, area, "let extra = true;"));
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    assert_eq!(
+        bgs(&buffer, find(&buffer, area, "let extra = true;")),
+        built_in
+    );
+}
+
+#[test]
+fn a_theme_files_short_colors_read_as_their_long_ones() {
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": { "editor.background": "#000", "editor.foreground": "#fff" },
+          "tokenColors": [{ "scope": ["keyword", "storage"], "settings": { "foreground": "#a1c" } }]
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let row = find(&buffer, area, "fn start() {}");
+    let keyword = Color::Rgb(0xaa, 0x11, 0xcc);
+    assert!((area.x..area.right()).any(|x| buffer[(x, row)].fg == keyword));
 }
 
 #[test]

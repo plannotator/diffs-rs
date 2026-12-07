@@ -8,7 +8,7 @@ use palette::{
 };
 use ratatui::style::Color;
 use serde::Deserialize;
-use syntect::highlighting::{StyleModifier, Theme, ThemeItem};
+use syntect::highlighting::{ScopeSelectors, StyleModifier, Theme, ThemeItem};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Appearance {
@@ -52,22 +52,48 @@ pub struct Colors {
     pub del_word: Color,
 }
 
+// Values are read as JSON: themes also hold lists and nulls where a color would be.
 #[derive(Deserialize)]
 struct ThemeData {
-    colors: HashMap<String, String>,
-    #[serde(rename = "tokenColors")]
+    colors: HashMap<String, serde_json::Value>,
+    #[serde(rename = "tokenColors", default)]
     tokens: Vec<Token>,
 }
 
 #[derive(Deserialize)]
 struct Token {
+    // Themes often start with an entry that has settings and no scope.
+    #[serde(default)]
     scope: serde_json::Value,
-    settings: HashMap<String, String>,
+    #[serde(default)]
+    settings: HashMap<String, serde_json::Value>,
 }
 
+/// A VS Code or Shiki theme file's colors, for [`crate::engine::Engine::set_theme`]. Colors
+/// it lacks fall back to similar ones, then to the built-in theme's; `docs/embedding.md` lists
+/// them.
+pub struct CustomTheme {
+    data: ThemeData,
+}
+
+impl CustomTheme {
+    /// Reads a theme file's JSON. Fails when it is not JSON or has no `colors`.
+    pub fn from_json(json: &str) -> Result<Self> {
+        Ok(Self {
+            data: serde_json::from_str(json)?,
+        })
+    }
+}
+
+/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, without its alpha.
 fn rgb(value: &str) -> Result<Color> {
-    let value = value.trim_start_matches('#');
-    let n = u32::from_str_radix(value.get(..6).unwrap_or(value), 16)?;
+    let hex = value.trim_start_matches('#');
+    let hex = match hex.len() {
+        3 | 4 => hex.chars().take(3).flat_map(|c| [c, c]).collect(),
+        6 | 8 => hex.get(..6).unwrap_or(hex).to_owned(),
+        _ => anyhow::bail!("{value} is not a color"),
+    };
+    let n = u32::from_str_radix(&hex, 16)?;
     Ok(Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
 }
 
@@ -79,16 +105,57 @@ fn syntect_color(color: Color) -> syntect::highlighting::Color {
 }
 
 pub fn load(appearance: Appearance) -> Result<(Colors, Theme)> {
+    load_with(appearance, None)
+}
+
+/// [`load`], or `custom` in place of the built-in theme.
+pub(crate) fn load_with(
+    appearance: Appearance,
+    custom: Option<&CustomTheme>,
+) -> Result<(Colors, Theme)> {
     let input = match appearance {
         Appearance::Dark => include_str!("../assets/pierre/pierre-dark.json"),
         Appearance::Light => include_str!("../assets/pierre/pierre-light.json"),
     };
-    let data: ThemeData = serde_json::from_str(input)?;
-    let get = |key: &str| -> Result<Color> { rgb(&data.colors[key]) };
-    let bg = get("editor.background")?;
-    let fg = get("editor.foreground")?;
-    let added = get("gitDecoration.addedResourceForeground")?;
-    let deleted = get("gitDecoration.deletedResourceForeground")?;
+    let pierre = serde_json::from_str(input)?;
+    build(
+        custom.map_or(&pierre, |custom| &custom.data),
+        &pierre,
+        appearance,
+    )
+}
+
+/// `data`'s colors; the diff's own colors that it lacks are `pierre`'s.
+fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result<(Colors, Theme)> {
+    // The first of `keys` that `theme` has as a color.
+    let first = |theme: &ThemeData, keys: &[&str]| {
+        keys.iter()
+            .filter_map(|key| theme.colors.get(*key)?.as_str())
+            .find_map(|value| rgb(value).ok())
+    };
+    let own = |keys: &[&str]| first(data, keys);
+    let get = |keys: &[&str]| -> Result<Color> {
+        own(keys)
+            .or_else(|| first(pierre, keys))
+            .ok_or_else(|| anyhow::anyhow!("the theme has no {} color", keys.join(" or ")))
+    };
+    let bg = get(&["editor.background"])?;
+    let fg = get(&["editor.foreground", "foreground"])?;
+    let added = get(&[
+        "gitDecoration.addedResourceForeground",
+        "editorGutter.addedBackground",
+        "terminal.ansiGreen",
+    ])?;
+    let deleted = get(&[
+        "gitDecoration.deletedResourceForeground",
+        "editorGutter.deletedBackground",
+        "terminal.ansiRed",
+    ])?;
+    let accent = get(&[
+        "gitDecoration.modifiedResourceForeground",
+        "editorGutter.modifiedBackground",
+        "terminal.ansiBlue",
+    ])?;
     let dark = appearance == Appearance::Dark;
     let add_bg = lab_mix(bg, added, if dark { 0.20 } else { 0.12 });
     let del_bg = lab_mix(bg, deleted, if dark { 0.20 } else { 0.12 });
@@ -97,13 +164,13 @@ pub fn load(appearance: Appearance) -> Result<(Colors, Theme)> {
         fg,
         added,
         deleted,
-        dim: get("editorLineNumber.foreground")?,
-        chrome: get("sideBar.background")?,
-        accent: get("gitDecoration.modifiedResourceForeground")?,
+        dim: own(&["editorLineNumber.foreground"]).unwrap_or_else(|| lab_mix(bg, fg, 0.45)),
+        chrome: own(&["sideBar.background"]).unwrap_or(bg),
+        accent,
         // The terminal blue matches the modified accent in dark and is darker in light, where
         // the accent is too faint for a single status letter on the sidebar background.
-        modified: get("terminal.ansiBlue")?,
-        renamed: get("terminal.ansiMagenta")?,
+        modified: own(&["terminal.ansiBlue"]).unwrap_or(accent),
+        renamed: own(&["terminal.ansiMagenta"]).unwrap_or(accent),
         separator: lab_mix(bg, fg, if dark { 0.15 } else { 0.04 }),
         empty: lab_mix(bg, fg, if dark { 0.18 } else { 0.10 }),
         context: lab_mix(bg, fg, if dark { 0.075 } else { 0.015 }),
@@ -115,9 +182,9 @@ pub fn load(appearance: Appearance) -> Result<(Colors, Theme)> {
     let mut syntax = Theme::default();
     syntax.settings.foreground = Some(syntect_color(fg));
     syntax.settings.background = Some(syntect_color(bg));
-    for token in data.tokens {
-        let scopes = match token.scope {
-            serde_json::Value::String(s) => s,
+    for token in &data.tokens {
+        let scopes = match &token.scope {
+            serde_json::Value::String(s) => s.clone(),
             serde_json::Value::Array(items) => items
                 .iter()
                 .filter_map(|s| s.as_str())
@@ -125,15 +192,20 @@ pub fn load(appearance: Appearance) -> Result<(Colors, Theme)> {
                 .join(","),
             _ => continue,
         };
-        if let Some(fg) = token.settings.get("foreground") {
-            syntax.scopes.push(ThemeItem {
-                scope: FromStr::from_str(&scopes)?,
-                style: StyleModifier {
-                    foreground: Some(syntect_color(rgb(fg)?)),
-                    ..StyleModifier::default()
-                },
-            });
-        }
+        // An entry whose color or scope the diff can't read is left out, not the theme.
+        let Some(fg) = token.settings.get("foreground").and_then(|fg| fg.as_str()) else {
+            continue;
+        };
+        let (Ok(fg), Ok(scope)) = (rgb(fg), ScopeSelectors::from_str(&scopes)) else {
+            continue;
+        };
+        syntax.scopes.push(ThemeItem {
+            scope,
+            style: StyleModifier {
+                foreground: Some(syntect_color(fg)),
+                ..StyleModifier::default()
+            },
+        });
     }
     Ok((colors, syntax))
 }
@@ -146,8 +218,8 @@ pub fn load(appearance: Appearance) -> Result<(Colors, Theme)> {
 /// The terminal's background is not known and is often lighter or bluer than the theme's,
 /// so hunk headers are mixed more strongly, and the
 /// dark tints start from a slightly lighter base than #0a0a0a.
-pub(crate) fn on_terminal(appearance: Appearance) -> Result<Colors> {
-    let colors = load(appearance)?.0;
+pub(crate) fn on_terminal(appearance: Appearance, custom: Option<&CustomTheme>) -> Result<Colors> {
+    let colors = load_with(appearance, custom)?.0;
     let dark = appearance == Appearance::Dark;
     let fg = colors.fg;
     // Dark terminals are rarely as dark as the theme's #0a0a0a, so the dark tints start from

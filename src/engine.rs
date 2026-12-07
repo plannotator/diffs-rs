@@ -32,7 +32,7 @@ use crate::{
     model::RowKind,
     render, storage,
     text::{safe_label, safe_text},
-    theme::Appearance,
+    theme::{Appearance, CustomTheme},
 };
 pub use file_marks::{Badge, BadgeColor, FileMark};
 pub use insets::{Inset, InsetAnchor, InsetArea, InsetSpan};
@@ -143,6 +143,7 @@ pub struct Engine {
     inset_stops: bool,
     /// Draw on the terminal's own background and foreground. Kept across `replace()`.
     terminal_background: bool,
+    theme: Option<std::sync::Arc<CustomTheme>>,
     /// How a split row is shared between the sides. Kept across `replace()`.
     split_ratio: SplitRatio,
     /// The display settings of `settings.rs`, each kept across `replace()`.
@@ -198,6 +199,7 @@ impl Engine {
             insets: insets::Insets::default(),
             inset_stops: true,
             terminal_background: false,
+            theme: None,
             split_ratio: SplitRatio::EVEN,
             tab_width: TabWidth::DEFAULT,
             inline_changes: InlineChanges::Word,
@@ -419,6 +421,9 @@ impl Engine {
             app.inset_stops = self.inset_stops;
             if self.terminal_background {
                 app.set_terminal_background(true)?;
+            }
+            if self.theme.is_some() {
+                app.set_theme(self.theme.clone())?;
             }
             if self.full_sources {
                 app.sources = Some(Vec::new());
@@ -697,6 +702,7 @@ impl Engine {
         let split_ratio = self.split_ratio;
         let keep_text_in_view = self.keep_text_in_view;
         let inset_stops = self.inset_stops;
+        let theme = self.theme.take();
         let (tab_width, inline_changes, whitespace) =
             (self.tab_width, self.inline_changes, self.whitespace);
         self.close()?;
@@ -708,6 +714,7 @@ impl Engine {
         self.tab_width = tab_width;
         self.inline_changes = inline_changes;
         self.whitespace = whitespace;
+        self.theme = theme;
         Ok(())
     }
 

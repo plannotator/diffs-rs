@@ -3,6 +3,17 @@
 All notable changes to `diffs-rs` are recorded here. The forked crates in
 `crates/` keep their own changelogs.
 
+## Unreleased
+
+### Added
+
+- Theme files: `CustomTheme::from_json` reads a VS Code or Shiki theme (`colors` and
+  `tokenColors`), and `Engine::set_theme` colors the diff and its syntax with it instead of the
+  built-in Pierre theme; `None` goes back. Colors a theme lacks fall back to similar keys: added
+  and deleted lines to `editorGutter.addedBackground` / `deletedBackground`, then
+  `terminal.ansiGreen` / `ansiRed`, then the built-in theme's. The viewer takes one with
+  `--theme-file FILE`.
+
 ## 0.2.8 - 2026-11-28
 
 ### Fixed

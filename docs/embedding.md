@@ -94,6 +94,15 @@ A host whose other screens use the terminal's own colors can call `engine.set_te
 It is off by default. It can be set before the first file arrives, stays set across `replace()`, and follows the `t` theme toggle.
 It is a method rather than an `Options` field so that adding it does not break hosts that build `Options` without `..Options::default()`.
 
+### Theme files
+
+`engine.set_theme(Some(CustomTheme::from_json(&json)?))?` colors the diff and its syntax with a VS Code or Shiki theme file (its `colors` and `tokenColors`) instead of the built-in Pierre theme; `set_theme(None)` goes back to it.
+
+- The diff's colors come from the keys Pierre's come from (`editor.background`, `editor.foreground`, `gitDecoration.*`, `editorLineNumber.foreground`, `sideBar.background`, `terminal.ansiBlue` / `ansiMagenta`). Many themes leave out the Git ones, so added and deleted lines fall back to `editorGutter.addedBackground` / `deletedBackground`, then `terminal.ansiGreen` / `ansiRed`, and the accent to `editorGutter.modifiedBackground`, then `terminal.ansiBlue`. Colors a theme has none of come from the built-in theme, and short colors such as `#fff` count. `from_json` fails only when the file is not JSON or has no `colors`.
+- `Options::appearance` still sets how strongly the added and deleted tints are mixed, and with the terminal background which palette they come from, so set the one that matches the theme.
+- It works with the terminal background on or off, can be set before the first file arrives, and stays set across `replace()`. Lines colored with the previous theme are colored again.
+- It is a method for the same reason as the terminal background: `Options` stays as it is.
+
 ### Horizontal scrolling
 
 Without wrapping, a line wider than its pane is clipped at the right, and only `Command::Left` and `Command::Right` scroll it sideways.

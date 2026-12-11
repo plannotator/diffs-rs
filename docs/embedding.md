@@ -97,6 +97,9 @@ It is a method rather than an `Options` field so that adding it does not break h
 ### Theme files
 
 `engine.set_theme(Some(CustomTheme::from_json(&json)?))?` colors the diff and its syntax with a VS Code or Shiki theme file (its `colors` and `tokenColors`) instead of the built-in Pierre theme; `set_theme(None)` goes back to it.
+The file must be plain JSON: VS Code's comments and trailing commas are not supported.
+
+`set_theme` does not change the appearance. Set `Options::appearance` from `theme.appearance()` when it is `Some`: it reads the theme's `type` (`dark`, `hc` and `hcDark` are dark; `light` and `hcLight` are light) and is `None` when the type is missing or unknown.
 
 - The diff's colors come from the keys Pierre's come from (`editor.background`, `editor.foreground`, `gitDecoration.*`, `editorLineNumber.foreground`, `sideBar.background`, `terminal.ansiBlue` / `ansiMagenta`). Many themes leave out the Git ones, so added and deleted lines fall back to `editorGutter.addedBackground` / `deletedBackground`, then `terminal.ansiGreen` / `ansiRed`, and the accent to `editorGutter.modifiedBackground`, then `terminal.ansiBlue`. Colors a theme has none of come from the built-in theme, and short colors such as `#fff` count.
 - Added and deleted lines are tinted from those colors, as with Pierre; the theme's `diffEditor.*` backgrounds are not read. A color counts for added lines only when it is green to blue, and for deleted lines only when it is orange to pink, so a theme whose Git color is white, gray or its text color uses the next key. When the color is close to the theme's background, the tint is mixed further, so changed lines stand out about as much as with Pierre.

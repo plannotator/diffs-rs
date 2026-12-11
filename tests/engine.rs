@@ -13,7 +13,7 @@ use diffs_rs::{
         Marker, Options, Side, SidebarPreference,
     },
     reading::SourceRange,
-    theme::CustomTheme,
+    theme::{Appearance, CustomTheme},
 };
 use ratatui::{
     Terminal,
@@ -929,6 +929,26 @@ fn a_theme_file_fails_only_without_json_or_colors_and_says_which() {
         CustomTheme::from_json(&format!(r#"{{ "colors": {{}}, "tokenColors": {tokens} }}"#))
             .unwrap();
     }
+}
+
+#[test]
+fn a_theme_files_appearance_comes_from_its_type() {
+    for (kind, appearance) in [
+        (r#""dark""#, Some(Appearance::Dark)),
+        (r#""hc""#, Some(Appearance::Dark)),
+        (r#""hcDark""#, Some(Appearance::Dark)),
+        (r#""light""#, Some(Appearance::Light)),
+        (r#""hcLight""#, Some(Appearance::Light)),
+        (r#""sepia""#, None),
+        ("3", None),
+        ("null", None),
+    ] {
+        let json = format!(r#"{{ "type": {kind}, "colors": {{}} }}"#);
+        let theme = CustomTheme::from_json(&json).unwrap();
+        assert_eq!(theme.appearance(), appearance, "{kind}");
+    }
+    let untyped = CustomTheme::from_json(r#"{ "colors": {} }"#).unwrap();
+    assert_eq!(untyped.appearance(), None);
 }
 
 #[test]

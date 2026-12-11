@@ -61,6 +61,10 @@ struct ThemeData {
     colors: HashMap<String, serde_json::Value>,
     #[serde(rename = "tokenColors", default, deserialize_with = "tokens")]
     tokens: Vec<Token>,
+    /// `dark`, `light`, `hcDark` or `hcLight`; read as JSON so that another value is not an
+    /// error.
+    #[serde(rename = "type", default)]
+    kind: serde_json::Value,
 }
 
 /// The `tokenColors` entries that are objects with an object of `settings`. VS Code also
@@ -104,6 +108,18 @@ impl CustomTheme {
             }
         })?;
         Ok(Self { data })
+    }
+
+    /// Whether the theme is dark or light, from its `type`: `dark`, `hc` or `hcDark` is dark,
+    /// `light` or `hcLight` is light. `None` when it has no `type` or another one.
+    /// [`crate::engine::Engine::set_theme`] does not use it; a host sets
+    /// `Options::appearance` from it.
+    pub fn appearance(&self) -> Option<Appearance> {
+        match self.data.kind.as_str()? {
+            "dark" | "hc" | "hcDark" => Some(Appearance::Dark),
+            "light" | "hcLight" => Some(Appearance::Light),
+            _ => None,
+        }
     }
 }
 

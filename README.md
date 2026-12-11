@@ -39,8 +39,8 @@ diffs --theme-file kanagawa-wave.json patch changes.patch   # a VS Code or Shiki
 ```
 
 `--layout` is `auto`, `split`, or `unified`; `--theme` is `dark` or `light`. `--theme-file` colors
-the diff with a VS Code or Shiki theme file instead of the built-in theme; set `--theme` to its
-kind. `--sidebar` and
+the diff with a VS Code or Shiki theme file (plain JSON, without comments or trailing commas)
+instead of the built-in theme; set `--theme` to its kind. `--sidebar` and
 `--no-sidebar` override the changed-file sidebar. `diffs files` and `diffs git` accept `--check`
 to verify every source byte and print a JSON report instead of opening the viewer. Press `?` in
 the viewer for all key bindings.

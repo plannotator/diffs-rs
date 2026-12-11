@@ -14,6 +14,8 @@ All notable changes to `diffs-rs` are recorded here. The forked crates in
   `terminal.ansiGreen` / `ansiRed`, then the built-in theme's, and a color that is not green
   enough for added lines or red enough for deleted ones is skipped. Colors with alpha are
   blended over the theme's background. The viewer takes one with `--theme-file FILE`.
+- `CustomTheme::appearance` reads a theme file's `type` as dark or light, for a host to set
+  `Options::appearance` from; `set_theme` leaves the appearance as it is.
 
 ## 0.2.8 - 2026-11-28
 

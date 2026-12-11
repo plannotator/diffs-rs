@@ -913,6 +913,25 @@ fn a_theme_file_without_the_diffs_colors_takes_the_built_in_ones() {
 }
 
 #[test]
+fn a_theme_file_fails_only_without_json_or_colors_and_says_which() {
+    let error = |json: &str| CustomTheme::from_json(json).unwrap_err().to_string();
+    assert!(error("{ // VS Code allows comments\n \"colors\": {} }").starts_with("not JSON ("));
+    let deep = format!(r#"{{ "colors": {{ "nested": {} }} }}"#, "[".repeat(100_000));
+    assert!(error(&deep).contains("recursion limit"));
+    let missing = error(r#"{ "tokenColors": [] }"#);
+    assert!(missing.starts_with("not a VS Code or Shiki theme: missing field `colors`"));
+    assert!(error(r#"{ "colors": [] }"#).starts_with("not a VS Code or Shiki theme"));
+    // Token colors it can't read are left out, including a path to a separate file.
+    for tokens in [
+        r#""./theme.tmTheme""#,
+        r##"[null, 3, { "settings": "#fff" }, { "scope": 1, "settings": { "foreground": 2 } }]"##,
+    ] {
+        CustomTheme::from_json(&format!(r#"{{ "colors": {{}}, "tokenColors": {tokens} }}"#))
+            .unwrap();
+    }
+}
+
+#[test]
 fn a_theme_files_short_colors_read_as_their_long_ones() {
     let theme = CustomTheme::from_json(
         r##"{

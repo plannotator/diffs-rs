@@ -56,14 +56,26 @@ pub struct Colors {
 }
 
 // Values are read as JSON: themes also hold lists and nulls where a color would be.
-#[derive(Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 struct ThemeData {
     colors: HashMap<String, serde_json::Value>,
-    #[serde(rename = "tokenColors", default)]
+    #[serde(rename = "tokenColors", default, deserialize_with = "tokens")]
     tokens: Vec<Token>,
 }
 
-#[derive(Deserialize)]
+/// The `tokenColors` entries that are objects with an object of `settings`. VS Code also
+/// allows a path to a separate file there, which reads as no entries.
+fn tokens<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Token>, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(entries) => entries
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect(),
+        _ => Vec::new(),
+    })
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct Token {
     // Themes often start with an entry that has settings and no scope.
     #[serde(default)]
@@ -75,16 +87,23 @@ struct Token {
 /// A VS Code or Shiki theme file's colors, for [`crate::engine::Engine::set_theme`]. Colors
 /// it lacks fall back to similar ones, then to the built-in theme's; `docs/embedding.md` lists
 /// them.
+#[derive(Clone, Debug)]
 pub struct CustomTheme {
     data: ThemeData,
 }
 
 impl CustomTheme {
-    /// Reads a theme file's JSON. Fails when it is not JSON or has no `colors`.
+    /// Reads a theme file's JSON. Fails when it is not JSON or has no `colors` object; the
+    /// error's message says which, for the person who chose the file.
     pub fn from_json(json: &str) -> Result<Self> {
-        Ok(Self {
-            data: serde_json::from_str(json)?,
-        })
+        let data = serde_json::from_str(json).map_err(|error| {
+            if error.is_data() {
+                anyhow::anyhow!("not a VS Code or Shiki theme: {error}")
+            } else {
+                anyhow::anyhow!("not JSON (comments and trailing commas are not allowed): {error}")
+            }
+        })?;
+        Ok(Self { data })
     }
 }
 

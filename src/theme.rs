@@ -126,10 +126,7 @@ fn rgba(value: &str) -> Result<(Color, u8)> {
         Some(alpha) if !alpha.is_empty() => u8::from_str_radix(alpha, 16)?,
         _ => 255,
     };
-    Ok((
-        Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8),
-        alpha,
-    ))
+    Ok((Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8), alpha))
 }
 
 fn syntect_color(color: Color) -> syntect::highlighting::Color {

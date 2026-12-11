@@ -974,7 +974,9 @@ fn a_theme_files_alpha_is_blended_over_its_background_and_bad_colors_are_skipped
     host.engine.set_theme(Some(theme)).unwrap();
     let buffer = host.settle();
     let row = find(&buffer, area, "fn start() {}");
-    let fgs: Vec<Color> = (area.x..area.right()).map(|x| buffer[(x, row)].fg).collect();
+    let fgs: Vec<Color> = (area.x..area.right())
+        .map(|x| buffer[(x, row)].fg)
+        .collect();
     assert!(fgs.contains(&Color::Rgb(0x40, 0x40, 0x40)), "line number");
     assert!(fgs.contains(&Color::Rgb(86, 9, 103)), "keyword");
     assert!(fgs.contains(&Color::Rgb(0xe0, 0xe0, 0xe0)), "text");
@@ -1016,7 +1018,10 @@ fn a_theme_files_gray_git_colors_do_not_tint_changed_lines_like_unchanged_ones()
     let added = at("let extra = true;");
     let deleted = at("let short = 0;");
     assert!(added.1 > added.0 && added.1 > added.2, "{added:?}");
-    assert!(deleted.0 > deleted.1 && deleted.0 > deleted.2, "{deleted:?}");
+    assert!(
+        deleted.0 > deleted.1 && deleted.0 > deleted.2,
+        "{deleted:?}"
+    );
     // At least as far from the unchanged lines as the built-in light theme's tints.
     for (r, g, b) in [added, deleted] {
         let distance = (r - context.0).abs() + (g - context.1).abs() + (b - context.2).abs();
@@ -1054,12 +1059,16 @@ fn a_theme_files_sidebar_color_is_used_only_where_its_text_stays_readable() {
 fn a_theme_file_with_too_many_scope_names_keeps_its_first_ones() {
     // The highlighter's table of scope names is shared and never shrinks; a file that would
     // fill it is cut off rather than make the highlighter panic.
-    let mut tokens = vec![r##"{ "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd" } }"##.to_owned()];
+    let mut tokens = vec![
+        r##"{ "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd" } }"##
+            .to_owned(),
+    ];
     tokens.extend((0..3000).map(|n| {
         format!(r##"{{ "scope": "many{n}.names{n}", "settings": {{ "foreground": "#123456" }} }}"##)
     }));
     tokens.push(
-        r##"{ "scope": ["keyword", "storage"], "settings": { "foreground": "#00ff00" } }"##.to_owned(),
+        r##"{ "scope": ["keyword", "storage"], "settings": { "foreground": "#00ff00" } }"##
+            .to_owned(),
     );
     let theme = CustomTheme::from_json(&format!(
         r##"{{ "colors": {{}}, "tokenColors": [{}] }}"##,
@@ -1071,7 +1080,9 @@ fn a_theme_file_with_too_many_scope_names_keeps_its_first_ones() {
     host.engine.set_theme(Some(theme)).unwrap();
     let buffer = host.settle();
     let row = find(&buffer, area, "fn start() {}");
-    let fgs: Vec<Color> = (area.x..area.right()).map(|x| buffer[(x, row)].fg).collect();
+    let fgs: Vec<Color> = (area.x..area.right())
+        .map(|x| buffer[(x, row)].fg)
+        .collect();
     assert!(fgs.contains(&Color::Rgb(0xab, 0x12, 0xcd)));
     assert!(!fgs.contains(&Color::Rgb(0, 0xff, 0)));
 }

@@ -1076,6 +1076,36 @@ fn a_theme_files_sidebar_color_is_used_only_where_its_text_stays_readable() {
 }
 
 #[test]
+fn a_theme_files_blue_and_orange_stay_its_added_and_deleted_colors() {
+    // A theme for color blindness: blue for added, orange for deleted.
+    let theme = CustomTheme::from_json(
+        r##"{ "colors": {
+          "editor.background": "#0d1117",
+          "editor.foreground": "#e6edf3",
+          "gitDecoration.addedResourceForeground": "#58a6ff",
+          "gitDecoration.deletedResourceForeground": "#ec8e2c"
+        } }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let sign = |text: &str, sign: &str| {
+        let y = find(&buffer, area, text);
+        let x = (area.x..area.right())
+            .find(|x| buffer[(*x, y)].symbol() == sign)
+            .unwrap();
+        buffer[(x, y)].fg
+    };
+    assert_eq!(sign("let extra = true;", "+"), Color::Rgb(0x58, 0xa6, 0xff));
+    assert_eq!(
+        sign("let short = 0;", "\u{2212}"),
+        Color::Rgb(0xec, 0x8e, 0x2c)
+    );
+}
+
+#[test]
 fn cursor_row_and_row_at_name_the_file_on_every_row_of_a_host_pane() {
     let mut host = Host::open(&patch("after"), false);
     let buffer = host.settle();

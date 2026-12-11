@@ -375,15 +375,17 @@ fn lab(color: Color) -> Lab<D50, f32> {
     Lab::from_color(xyz)
 }
 
-/// Whether `color` reads as an added color (green to blue) or a deleted one (orange to pink).
+/// Whether `color` reads as an added color (green, cyan or blue: LCh hue 95° to 305°) or a
+/// deleted one (orange, red, pink or magenta: 320° to 77°). Grays, yellows (the text color of
+/// some themes) and violets count as neither.
 fn fits(color: Color, added: bool) -> bool {
     let lch = Lch::from_color(lab(color));
     let hue = lch.hue.into_positive_degrees();
     lch.chroma >= 15.0
         && if added {
-            (95.0..=250.0).contains(&hue)
+            (95.0..=305.0).contains(&hue)
         } else {
-            !(70.0..330.0).contains(&hue)
+            !(77.0..320.0).contains(&hue)
         }
 }
 

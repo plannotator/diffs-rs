@@ -94,6 +94,21 @@ A host whose other screens use the terminal's own colors can call `engine.set_te
 It is off by default. It can be set before the first file arrives, stays set across `replace()`, and follows the `t` theme toggle.
 It is a method rather than an `Options` field so that adding it does not break hosts that build `Options` without `..Options::default()`.
 
+### Theme files
+
+`engine.set_theme(Some(CustomTheme::from_json(&json)?))?` colors the diff and its syntax with a VS Code or Shiki theme file (its `colors` and `tokenColors`) instead of the built-in Pierre theme; `set_theme(None)` goes back to it.
+The file must be plain JSON: VS Code's comments and trailing commas are not supported.
+
+`set_theme` does not change the appearance. Set `Options::appearance` from `theme.appearance()` when it is `Some`: it reads the theme's `type` (`dark`, `hc` and `hcDark` are dark; `light` and `hcLight` are light) and is `None` when the type is missing or unknown.
+
+- The diff's colors come from the keys Pierre's come from (`editor.background`, `editor.foreground`, `gitDecoration.*`, `editorLineNumber.foreground`, `sideBar.background`, `terminal.ansiBlue` / `ansiMagenta`). Many themes leave out the Git ones, so added and deleted lines fall back to `editorGutter.addedBackground` / `deletedBackground`, then `terminal.ansiGreen` / `ansiRed`, and the accent to `editorGutter.modifiedBackground`, then `terminal.ansiBlue`. Colors a theme has none of come from the built-in theme, and short colors such as `#fff` count.
+- Added and deleted lines are tinted from those colors, as with Pierre; the theme's `diffEditor.*` backgrounds are not read. A color counts for added lines only when it is green, cyan or blue (LCh hue 95° to 305°), and for deleted lines only when it is orange, red, pink or magenta (320° to 77°). Grays count as neither, and so do the hues between those ranges (77° to 95°, golden yellows; 305° to 320°, violets), so a theme whose Git color is white, gray or a golden text color uses the next key, while a theme for color blindness keeps its blue and orange. Pale yellows and blue violets fall inside the added range and are used as given. When the color is close to the theme's background, the tint is mixed further, so changed lines stand out about as much as with Pierre.
+- A color with alpha (`#rrggbbaa`, `#rgba`) is drawn blended over `editor.background`, as in VS Code, except the added and deleted colors: their alpha is ignored, both where they tint changed lines and where they are drawn as text (the `+` and `−` signs, file statuses, change counts and sidebar badges). `sideBar.background` is used only when it is about as light as `editor.background`, because the header's text is the editor's.
+- `from_json` fails only when the file is not JSON (VS Code's comments and trailing commas included) or has no `colors` object, and its message says which. Token entries it can't read are left out. So is an entry that would take the scope atoms (the dot-separated parts of scope names) that theme files have added past 8,192 for the whole process: the highlighter keeps every atom it reads in one table of 65,533 that it shares with the grammars, and panics when a grammar can't add to it. The 65 Shiki themes use 760 atoms together.
+- `Options::appearance` still sets how strongly the tints are mixed and which built-in palette fills the colors a theme lacks, so set the one that matches the theme's `type`. The `t` toggle switches it while the theme stays.
+- It works with the terminal background on or off, can be set before the first file arrives, and stays set across `replace()`. Lines colored with the previous theme are colored again.
+- It is a method for the same reason as the terminal background: `Options` stays as it is.
+
 ### Horizontal scrolling
 
 Without wrapping, a line wider than its pane is clipped at the right, and only `Command::Left` and `Command::Right` scroll it sideways.

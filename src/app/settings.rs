@@ -11,6 +11,7 @@ use crate::{
     input::SourceState,
     model::RowKind,
     storage::{Document, FileIndex, PatchScan},
+    theme::CustomTheme,
     view::LineId,
 };
 
@@ -116,6 +117,17 @@ impl App {
         self.epoch += 1;
         self.cache = Cache::default();
         true
+    }
+
+    /// Colors with `theme` instead of the built-in theme, or goes back with `None`. Styles are
+    /// colored again, as after a theme change.
+    pub(crate) fn set_theme(&mut self, theme: Option<Arc<CustomTheme>>) -> Result<()> {
+        self.worker.set_theme(theme.clone());
+        self.custom_theme = theme;
+        self.load_colors()?;
+        self.epoch += 1;
+        self.cache = Cache::default();
+        Ok(())
     }
 
     /// Adds a file the input published, as the current whitespace setting shows it.

@@ -13,6 +13,7 @@ use diffs_rs::{
         Marker, Options, Side, SidebarPreference,
     },
     reading::SourceRange,
+    theme::{Appearance, CustomTheme},
 };
 use ratatui::{
     Terminal,
@@ -823,6 +824,285 @@ fn terminal_background_draws_plain_text_and_context_in_the_terminal_colors() {
         let path = host.directory.path().join("review.patch");
         host.engine.replace(Input::Patch(path)).unwrap();
     }
+}
+
+// A theme file the way VS Code and Shiki write them: no Git colors (the gutter ones stand in),
+// and a first token entry with no scope.
+const THEME: &str = r##"{
+  "colors": {
+    "editor.background": "#101020",
+    "editor.foreground": "#e0e0e0",
+    "editorGutter.addedBackground": "#00ff00",
+    "editorGutter.deletedBackground": "#ff0000",
+    "terminal.ansiBlue": "#0000ff"
+  },
+  "tokenColors": [
+    { "settings": { "foreground": "#e0e0e0" } },
+    { "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd" } }
+  ]
+}"##;
+
+#[test]
+fn a_theme_file_colors_the_diff_until_unset_and_survives_replacement() {
+    let mut host = Host::new();
+    let area = host.area;
+    let keyword = Color::Rgb(0xab, 0x12, 0xcd);
+    let fgs = |buffer: &Buffer, y: u16| -> Vec<Color> {
+        (area.x..area.right()).map(|x| buffer[(x, y)].fg).collect()
+    };
+    let bgs = |buffer: &Buffer, y: u16| -> Vec<Color> {
+        (area.x..area.right()).map(|x| buffer[(x, y)].bg).collect()
+    };
+    let buffer = host.settle();
+    let built_in_added = bgs(&buffer, find(&buffer, area, "let extra = true;"));
+    host.engine
+        .set_theme(Some(CustomTheme::from_json(THEME).unwrap()))
+        .unwrap();
+    assert!(host.engine.needs_draw());
+    for replaced in [false, true] {
+        let buffer = host.settle();
+        // The syntax takes the theme's keyword color.
+        let row = find(&buffer, area, "fn start() {}");
+        assert!(fgs(&buffer, row).contains(&keyword), "{replaced}");
+        // An added line is tinted from the theme's (gutter) green, not the built-in one.
+        let added = bgs(&buffer, find(&buffer, area, "let extra = true;"));
+        assert_ne!(added, built_in_added, "{replaced}");
+        let path = host.directory.path().join("review.patch");
+        host.engine.replace(Input::Patch(path)).unwrap();
+    }
+    host.engine.set_theme(None).unwrap();
+    let buffer = host.settle();
+    let row = find(&buffer, area, "fn start() {}");
+    assert!(!fgs(&buffer, row).contains(&keyword));
+    assert_eq!(
+        bgs(&buffer, find(&buffer, area, "let extra = true;")),
+        built_in_added
+    );
+}
+
+#[test]
+fn a_theme_file_without_the_diffs_colors_takes_the_built_in_ones() {
+    // As in VS Code's Dark+ and Shiki's GitHub and Night Owl themes: no Git, gutter or
+    // terminal colors, a list and a null among the colors, and a token color that is not one.
+    // Its background and text are the built-in theme's, so the added lines' tint is too.
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": {
+            "editor.background": "#0a0a0a",
+            "editor.foreground": "#fafafa",
+            "symbolIcon.constantForeground": ["#aff5b4", "#7ee787"],
+            "editor.findRangeHighlightBackground": null
+          },
+          "tokenColors": [{ "scope": "comment", "settings": { "foreground": "inherit" } }]
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    let bgs = |buffer: &Buffer, y: u16| -> Vec<Color> {
+        (area.x..area.right()).map(|x| buffer[(x, y)].bg).collect()
+    };
+    let buffer = host.settle();
+    let built_in = bgs(&buffer, find(&buffer, area, "let extra = true;"));
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    assert_eq!(
+        bgs(&buffer, find(&buffer, area, "let extra = true;")),
+        built_in
+    );
+}
+
+#[test]
+fn a_theme_file_fails_only_without_json_or_colors_and_says_which() {
+    let error = |json: &str| CustomTheme::from_json(json).unwrap_err().to_string();
+    assert!(error("{ // VS Code allows comments\n \"colors\": {} }").starts_with("not JSON ("));
+    let deep = format!(r#"{{ "colors": {{ "nested": {} }} }}"#, "[".repeat(100_000));
+    assert!(error(&deep).contains("recursion limit"));
+    let missing = error(r#"{ "tokenColors": [] }"#);
+    assert!(missing.starts_with("not a VS Code or Shiki theme: missing field `colors`"));
+    assert!(error(r#"{ "colors": [] }"#).starts_with("not a VS Code or Shiki theme"));
+    // Token colors it can't read are left out, including a path to a separate file.
+    for tokens in [
+        r#""./theme.tmTheme""#,
+        r##"[null, 3, { "settings": "#fff" }, { "scope": 1, "settings": { "foreground": 2 } }]"##,
+    ] {
+        CustomTheme::from_json(&format!(r#"{{ "colors": {{}}, "tokenColors": {tokens} }}"#))
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_theme_files_appearance_comes_from_its_type() {
+    for (kind, appearance) in [
+        (r#""dark""#, Some(Appearance::Dark)),
+        (r#""hc""#, Some(Appearance::Dark)),
+        (r#""hcDark""#, Some(Appearance::Dark)),
+        (r#""light""#, Some(Appearance::Light)),
+        (r#""hcLight""#, Some(Appearance::Light)),
+        (r#""sepia""#, None),
+        ("3", None),
+        ("null", None),
+    ] {
+        let json = format!(r#"{{ "type": {kind}, "colors": {{}} }}"#);
+        let theme = CustomTheme::from_json(&json).unwrap();
+        assert_eq!(theme.appearance(), appearance, "{kind}");
+    }
+    let untyped = CustomTheme::from_json(r#"{ "colors": {} }"#).unwrap();
+    assert_eq!(untyped.appearance(), None);
+}
+
+#[test]
+fn a_theme_files_short_colors_read_as_their_long_ones() {
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": { "editor.background": "#000", "editor.foreground": "#fff" },
+          "tokenColors": [{ "scope": ["keyword", "storage"], "settings": { "foreground": "#a1c" } }]
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let row = find(&buffer, area, "fn start() {}");
+    let keyword = Color::Rgb(0xaa, 0x11, 0xcc);
+    assert!((area.x..area.right()).any(|x| buffer[(x, row)].fg == keyword));
+}
+
+#[test]
+fn a_theme_files_alpha_is_blended_over_its_background_and_bad_colors_are_skipped() {
+    // As in the Vitesse, Horizon and SynthWave themes: line numbers and comments drawn faint
+    // with alpha. Unreadable colors fall back to the next key.
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": {
+            "editor.background": "#000000",
+            "editor.foreground": "#+12345",
+            "foreground": "#e0e0e0",
+            "editorLineNumber.foreground": "#ffffff40",
+            "terminal.ansiBlue": "#12"
+          },
+          "tokenColors": [
+            { "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd80" } },
+            { "scope": "storage", "settings": { "foreground": "#ggg" } }
+          ]
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let row = find(&buffer, area, "fn start() {}");
+    let fgs: Vec<Color> = (area.x..area.right())
+        .map(|x| buffer[(x, row)].fg)
+        .collect();
+    assert!(fgs.contains(&Color::Rgb(0x40, 0x40, 0x40)), "line number");
+    assert!(fgs.contains(&Color::Rgb(86, 9, 103)), "keyword");
+    assert!(fgs.contains(&Color::Rgb(0xe0, 0xe0, 0xe0)), "text");
+    assert!(!fgs.contains(&Color::Rgb(0xff, 0xff, 0xff)));
+}
+
+#[test]
+fn a_theme_files_gray_git_colors_do_not_tint_changed_lines_like_unchanged_ones() {
+    // As in Slack Ochin, Gruvbox and Rosé Pine: Git colors that are white, the text color or
+    // a gray. The next keys give green and red, and the light tints stay visible.
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": {
+            "editor.background": "#ffffff",
+            "editor.foreground": "#202020",
+            "gitDecoration.addedResourceForeground": "#3c3836",
+            "editorGutter.addedBackground": "#6e915f",
+            "gitDecoration.deletedResourceForeground": "#FFF",
+            "terminal.ansiRed": "#d7474b"
+          }
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.execute(Command::ToggleTheme).unwrap();
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let at = |text: &str| {
+        let y = find(&buffer, area, text);
+        let row = line(&buffer, y, area.x, area.right());
+        let x = area.x + row[..row.find(text).unwrap()].chars().count() as u16;
+        let Color::Rgb(r, g, b) = buffer[(x, y)].bg else {
+            panic!("{text}")
+        };
+        (i32::from(r), i32::from(g), i32::from(b))
+    };
+    let context = at("fn end() {}");
+    let added = at("let extra = true;");
+    let deleted = at("let short = 0;");
+    assert!(added.1 > added.0 && added.1 > added.2, "{added:?}");
+    assert!(
+        deleted.0 > deleted.1 && deleted.0 > deleted.2,
+        "{deleted:?}"
+    );
+    // At least as far from the unchanged lines as the built-in light theme's tints.
+    for (r, g, b) in [added, deleted] {
+        let distance = (r - context.0).abs() + (g - context.1).abs() + (b - context.2).abs();
+        assert!(distance >= 20, "{distance}");
+    }
+}
+
+#[test]
+fn a_theme_files_sidebar_color_is_used_only_where_its_text_stays_readable() {
+    // Slack Ochin has a dark sidebar beside a white editor; the header's text is the editor's.
+    for (side, used) in [("#f0f0f0", true), ("#2d3e4c", false)] {
+        let theme = CustomTheme::from_json(&format!(
+            r##"{{ "colors": {{
+              "editor.background": "#ffffff",
+              "editor.foreground": "#000000",
+              "sideBar.background": "{side}"
+            }} }}"##
+        ))
+        .unwrap();
+        let mut host = Host::new();
+        host.engine.execute(Command::ToggleTheme).unwrap();
+        host.engine.set_theme(Some(theme)).unwrap();
+        let buffer = host.settle();
+        let header = buffer[(host.area.x, host.area.y)].bg;
+        let expected = if used {
+            Color::Rgb(0xf0, 0xf0, 0xf0)
+        } else {
+            Color::Rgb(0xff, 0xff, 0xff)
+        };
+        assert_eq!(header, expected, "{side}");
+    }
+}
+
+#[test]
+fn a_theme_files_blue_and_orange_stay_its_added_and_deleted_colors() {
+    // A theme for color blindness: blue for added, orange for deleted.
+    let theme = CustomTheme::from_json(
+        r##"{ "colors": {
+          "editor.background": "#0d1117",
+          "editor.foreground": "#e6edf3",
+          "gitDecoration.addedResourceForeground": "#58a6ff",
+          "gitDecoration.deletedResourceForeground": "#ec8e2c"
+        } }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let sign = |text: &str, sign: &str| {
+        let y = find(&buffer, area, text);
+        let x = (area.x..area.right())
+            .find(|x| buffer[(*x, y)].symbol() == sign)
+            .unwrap();
+        buffer[(x, y)].fg
+    };
+    assert_eq!(sign("let extra = true;", "+"), Color::Rgb(0x58, 0xa6, 0xff));
+    assert_eq!(
+        sign("let short = 0;", "\u{2212}"),
+        Color::Rgb(0xec, 0x8e, 0x2c)
+    );
 }
 
 #[test]

@@ -1,9 +1,13 @@
 //! Display settings a host can change while a review is open: the tab width, how changed text
-//! inside a pair of lines is emphasized, and whether whitespace-only changes are shown.
+//! inside a pair of lines is emphasized, whether whitespace-only changes are shown, and the
+//! theme file the diff is colored with.
+
+use std::sync::Arc;
 
 use anyhow::Result;
 
 use super::{Engine, InputEffect};
+use crate::theme::CustomTheme;
 
 /// How many cells a tab advances to, measured from the start of the code: a tab moves to the
 /// next multiple of the width. It applies wherever code is drawn or measured, on both sides of
@@ -173,6 +177,22 @@ impl Engine {
     /// The mode set by [`Engine::set_inline_changes`].
     pub fn inline_changes(&self) -> InlineChanges {
         self.inline_changes
+    }
+
+    /// Colors the diff and its syntax with a theme file's colors ([`CustomTheme`]) instead of
+    /// the built-in Pierre theme. `None` goes back to it.
+    ///
+    /// Nothing moves: the visible lines are colored again, as after a theme change, and appear
+    /// when they are ready. Set `Options::appearance` to the theme's kind, dark or light. It
+    /// can be set before the first file arrives, and it stays set across [`Engine::replace`].
+    pub fn set_theme(&mut self, theme: Option<CustomTheme>) -> Result<()> {
+        let theme = theme.map(Arc::new);
+        if let Some(app) = &mut self.app {
+            app.set_theme(theme.clone())?;
+        }
+        self.theme = theme;
+        self.changed(InputEffect::Highlight);
+        Ok(())
     }
 
     /// Shows or hides whitespace-only changes; see [`Whitespace`] for exactly what is hidden.

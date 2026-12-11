@@ -111,6 +111,8 @@ pub struct App {
     pub(crate) inset_areas: Vec<crate::engine::InsetArea>,
     /// Draws the base surfaces and plain text in the terminal's own colors.
     pub(crate) terminal_background: bool,
+    /// The theme drawn in place of the built-in one ([`crate::engine::Engine::set_theme`]).
+    pub(crate) custom_theme: Option<std::sync::Arc<theme::CustomTheme>>,
     /// How a split row is shared between the old and the new side.
     pub(crate) split_ratio: crate::engine::SplitRatio,
     /// The theme's text color, which plain syntax tokens carry; drawn as the terminal's own
@@ -164,6 +166,7 @@ impl App {
             inset_stops: true,
             inset_areas: Vec::new(),
             terminal_background: false,
+            custom_theme: None,
             split_ratio: crate::engine::SplitRatio::EVEN,
             plain,
             inline_changes: crate::engine::InlineChanges::Word,
@@ -907,10 +910,11 @@ impl App {
     }
 
     fn load_colors(&mut self) -> Result<()> {
-        let theme = theme::load(self.appearance)?.0;
+        let custom = self.custom_theme.as_deref();
+        let theme = theme::load_with(self.appearance, custom)?.0;
         self.plain = theme.fg;
         self.colors = if self.terminal_background {
-            theme::on_terminal(self.appearance)?
+            theme::on_terminal(self.appearance, custom)?
         } else {
             theme
         };

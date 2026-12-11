@@ -11,8 +11,9 @@ All notable changes to `diffs-rs` are recorded here. The forked crates in
   `tokenColors`), and `Engine::set_theme` colors the diff and its syntax with it instead of the
   built-in Pierre theme; `None` goes back. Colors a theme lacks fall back to similar keys: added
   and deleted lines to `editorGutter.addedBackground` / `deletedBackground`, then
-  `terminal.ansiGreen` / `ansiRed`, then the built-in theme's. The viewer takes one with
-  `--theme-file FILE`.
+  `terminal.ansiGreen` / `ansiRed`, then the built-in theme's, and a color that is not green
+  enough for added lines or red enough for deleted ones is skipped. Colors with alpha are
+  blended over the theme's background. The viewer takes one with `--theme-file FILE`.
 
 ## 0.2.8 - 2026-11-28
 

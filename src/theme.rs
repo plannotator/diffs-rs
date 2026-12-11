@@ -85,16 +85,26 @@ impl CustomTheme {
     }
 }
 
-/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, without its alpha.
-fn rgb(value: &str) -> Result<Color> {
+/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, and its alpha (255 when it has none).
+fn rgba(value: &str) -> Result<(Color, u8)> {
     let hex = value.trim_start_matches('#');
-    let hex = match hex.len() {
-        3 | 4 => hex.chars().take(3).flat_map(|c| [c, c]).collect(),
-        6 | 8 => hex.get(..6).unwrap_or(hex).to_owned(),
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        anyhow::bail!("{value} is not a color");
+    }
+    let hex: String = match hex.len() {
+        3 | 4 => hex.chars().flat_map(|c| [c, c]).collect(),
+        6 | 8 => hex.to_owned(),
         _ => anyhow::bail!("{value} is not a color"),
     };
-    let n = u32::from_str_radix(&hex, 16)?;
-    Ok(Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+    let n = u32::from_str_radix(&hex[..6], 16)?;
+    let alpha = match hex.get(6..) {
+        Some(alpha) if !alpha.is_empty() => u8::from_str_radix(alpha, 16)?,
+        _ => 255,
+    };
+    Ok((
+        Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8),
+        alpha,
+    ))
 }
 
 fn syntect_color(color: Color) -> syntect::highlighting::Color {
@@ -127,35 +137,40 @@ pub(crate) fn load_with(
 
 /// `data`'s colors; the diff's own colors that it lacks are `pierre`'s.
 fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result<(Colors, Theme)> {
-    // The first of `keys` that `theme` has as a color.
+    // The first of `keys` that `theme` has as a color, with its alpha.
     let first = |theme: &ThemeData, keys: &[&str]| {
         keys.iter()
             .filter_map(|key| theme.colors.get(*key)?.as_str())
-            .find_map(|value| rgb(value).ok())
+            .find_map(|value| rgba(value).ok())
     };
     let own = |keys: &[&str]| first(data, keys);
-    let get = |keys: &[&str]| -> Result<Color> {
+    let get = |keys: &[&str]| -> Result<(Color, u8)> {
         own(keys)
             .or_else(|| first(pierre, keys))
             .ok_or_else(|| anyhow::anyhow!("the theme has no {} color", keys.join(" or ")))
     };
-    let bg = get(&["editor.background"])?;
-    let fg = get(&["editor.foreground", "foreground"])?;
+    let bg = get(&["editor.background"])?.0;
+    // A color drawn as it is, as VS Code draws it: its alpha blended over the background.
+    // The added and deleted colors are not: they only give the tints their hue.
+    let over = |(color, alpha): (Color, u8)| alpha_mix(bg, color, f32::from(alpha) / 255.0);
+    let fg = over(get(&["editor.foreground", "foreground"])?);
     let added = get(&[
         "gitDecoration.addedResourceForeground",
         "editorGutter.addedBackground",
         "terminal.ansiGreen",
-    ])?;
+    ])?
+    .0;
     let deleted = get(&[
         "gitDecoration.deletedResourceForeground",
         "editorGutter.deletedBackground",
         "terminal.ansiRed",
-    ])?;
-    let accent = get(&[
+    ])?
+    .0;
+    let accent = over(get(&[
         "gitDecoration.modifiedResourceForeground",
         "editorGutter.modifiedBackground",
         "terminal.ansiBlue",
-    ])?;
+    ])?);
     let dark = appearance == Appearance::Dark;
     let add_bg = lab_mix(bg, added, if dark { 0.20 } else { 0.12 });
     let del_bg = lab_mix(bg, deleted, if dark { 0.20 } else { 0.12 });
@@ -164,13 +179,15 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
         fg,
         added,
         deleted,
-        dim: own(&["editorLineNumber.foreground"]).unwrap_or_else(|| lab_mix(bg, fg, 0.45)),
-        chrome: own(&["sideBar.background"]).unwrap_or(bg),
+        dim: own(&["editorLineNumber.foreground"])
+            .map(over)
+            .unwrap_or_else(|| lab_mix(bg, fg, 0.45)),
+        chrome: own(&["sideBar.background"]).map(over).unwrap_or(bg),
         accent,
         // The terminal blue matches the modified accent in dark and is darker in light, where
         // the accent is too faint for a single status letter on the sidebar background.
-        modified: own(&["terminal.ansiBlue"]).unwrap_or(accent),
-        renamed: own(&["terminal.ansiMagenta"]).unwrap_or(accent),
+        modified: own(&["terminal.ansiBlue"]).map(over).unwrap_or(accent),
+        renamed: own(&["terminal.ansiMagenta"]).map(over).unwrap_or(accent),
         separator: lab_mix(bg, fg, if dark { 0.15 } else { 0.04 }),
         empty: lab_mix(bg, fg, if dark { 0.18 } else { 0.10 }),
         context: lab_mix(bg, fg, if dark { 0.075 } else { 0.015 }),
@@ -196,13 +213,13 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
         let Some(fg) = token.settings.get("foreground").and_then(|fg| fg.as_str()) else {
             continue;
         };
-        let (Ok(fg), Ok(scope)) = (rgb(fg), ScopeSelectors::from_str(&scopes)) else {
+        let (Ok(fg), Ok(scope)) = (rgba(fg), ScopeSelectors::from_str(&scopes)) else {
             continue;
         };
         syntax.scopes.push(ThemeItem {
             scope,
             style: StyleModifier {
-                foreground: Some(syntect_color(fg)),
+                foreground: Some(syntect_color(over(fg))),
                 ..StyleModifier::default()
             },
         });

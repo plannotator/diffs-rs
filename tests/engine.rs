@@ -931,6 +931,38 @@ fn a_theme_files_short_colors_read_as_their_long_ones() {
 }
 
 #[test]
+fn a_theme_files_alpha_is_blended_over_its_background_and_bad_colors_are_skipped() {
+    // As in the Vitesse, Horizon and SynthWave themes: line numbers and comments drawn faint
+    // with alpha. Unreadable colors fall back to the next key.
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": {
+            "editor.background": "#000000",
+            "editor.foreground": "#+12345",
+            "foreground": "#e0e0e0",
+            "editorLineNumber.foreground": "#ffffff40",
+            "terminal.ansiBlue": "#12"
+          },
+          "tokenColors": [
+            { "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd80" } },
+            { "scope": "storage", "settings": { "foreground": "#ggg" } }
+          ]
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let row = find(&buffer, area, "fn start() {}");
+    let fgs: Vec<Color> = (area.x..area.right()).map(|x| buffer[(x, row)].fg).collect();
+    assert!(fgs.contains(&Color::Rgb(0x40, 0x40, 0x40)), "line number");
+    assert!(fgs.contains(&Color::Rgb(86, 9, 103)), "keyword");
+    assert!(fgs.contains(&Color::Rgb(0xe0, 0xe0, 0xe0)), "text");
+    assert!(!fgs.contains(&Color::Rgb(0xff, 0xff, 0xff)));
+}
+
+#[test]
 fn cursor_row_and_row_at_name_the_file_on_every_row_of_a_host_pane() {
     let mut host = Host::open(&patch("after"), false);
     let buffer = host.settle();

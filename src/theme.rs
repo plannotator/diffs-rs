@@ -2,7 +2,7 @@ use std::{collections::HashMap, str::FromStr};
 
 use anyhow::Result;
 use palette::{
-    FromColor, Lab, Mix, Srgb, Xyz,
+    FromColor, Lab, Lch, Mix, Srgb, Xyz,
     chromatic_adaptation::AdaptIntoUnclamped,
     white_point::{D50, D65},
 };
@@ -154,26 +154,44 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
     // The added and deleted colors are not: they only give the tints their hue.
     let over = |(color, alpha): (Color, u8)| alpha_mix(bg, color, f32::from(alpha) / 255.0);
     let fg = over(get(&["editor.foreground", "foreground"])?);
-    let added = get(&[
-        "gitDecoration.addedResourceForeground",
-        "editorGutter.addedBackground",
-        "terminal.ansiGreen",
-    ])?
-    .0;
-    let deleted = get(&[
-        "gitDecoration.deletedResourceForeground",
-        "editorGutter.deletedBackground",
-        "terminal.ansiRed",
-    ])?
-    .0;
+    // The first of `keys` that reads as an added or deleted color: a theme's Git colors are
+    // sometimes its text color or a gray, which would tint changed lines like unchanged ones.
+    let hue = |keys: &[&str], added: bool| -> Result<Color> {
+        [data, pierre]
+            .into_iter()
+            .find_map(|theme| {
+                keys.iter()
+                    .filter_map(|key| theme.colors.get(*key)?.as_str())
+                    .filter_map(|value| Some(rgba(value).ok()?.0))
+                    .find(|color| fits(*color, added))
+            })
+            .ok_or_else(|| anyhow::anyhow!("the theme has no {} color", keys.join(" or ")))
+    };
+    let added = hue(
+        &[
+            "gitDecoration.addedResourceForeground",
+            "editorGutter.addedBackground",
+            "terminal.ansiGreen",
+        ],
+        true,
+    )?;
+    let deleted = hue(
+        &[
+            "gitDecoration.deletedResourceForeground",
+            "editorGutter.deletedBackground",
+            "terminal.ansiRed",
+        ],
+        false,
+    )?;
     let accent = over(get(&[
         "gitDecoration.modifiedResourceForeground",
         "editorGutter.modifiedBackground",
         "terminal.ansiBlue",
     ])?);
     let dark = appearance == Appearance::Dark;
-    let add_bg = lab_mix(bg, added, if dark { 0.20 } else { 0.12 });
-    let del_bg = lab_mix(bg, deleted, if dark { 0.20 } else { 0.12 });
+    let least = (!std::ptr::eq(data, pierre)).then_some(dark);
+    let add_bg = tint(bg, added, if dark { 0.20 } else { 0.12 }, least);
+    let del_bg = tint(bg, deleted, if dark { 0.20 } else { 0.12 }, least);
     let colors = Colors {
         bg,
         fg,
@@ -246,8 +264,9 @@ pub(crate) fn on_terminal(appearance: Appearance, custom: Option<&CustomTheme>) 
     } else {
         colors.bg
     };
-    let add_bg = lab_mix(base, colors.added, if dark { 0.22 } else { 0.12 });
-    let del_bg = lab_mix(base, colors.deleted, if dark { 0.22 } else { 0.12 });
+    let least = custom.is_some().then_some(dark);
+    let add_bg = tint(base, colors.added, if dark { 0.22 } else { 0.12 }, least);
+    let del_bg = tint(base, colors.deleted, if dark { 0.22 } else { 0.12 }, least);
     Ok(Colors {
         bg: Color::Reset,
         fg: Color::Reset,
@@ -270,15 +289,41 @@ fn components(color: Color) -> (u8, u8, u8) {
     (r, g, b)
 }
 
+fn lab(color: Color) -> Lab<D50, f32> {
+    let (r, g, b) = components(color);
+    let xyz: Xyz<D65, f32> = Xyz::from_color(Srgb::new(r, g, b).into_format::<f32>());
+    let xyz: Xyz<D50, f32> = xyz.adapt_into_unclamped();
+    Lab::from_color(xyz)
+}
+
+/// Whether `color` reads as an added color (green to blue) or a deleted one (orange to pink).
+fn fits(color: Color, added: bool) -> bool {
+    let lch = Lch::from_color(lab(color));
+    let hue = lch.hue.into_positive_degrees();
+    lch.chroma >= 15.0
+        && if added {
+            (95.0..=250.0).contains(&hue)
+        } else {
+            !(70.0..330.0).contains(&hue)
+        }
+}
+
+/// `bg` mixed `amount` of the way to `color`. For a theme file (`least` is whether it is dark)
+/// it is mixed further, up to 40%, when `color` is close to `bg`, so that its changed lines
+/// stand out about as much as the built-in theme's.
+fn tint(bg: Color, color: Color, amount: f32, least: Option<bool>) -> Color {
+    let amount = least.map_or(amount, |dark| {
+        let (a, b) = (lab(bg), lab(color));
+        let distance = ((a.l - b.l).powi(2) + (a.a - b.a).powi(2) + (a.b - b.b).powi(2)).sqrt();
+        let least = if dark { 14.0 } else { 7.5 };
+        amount.max((least / distance).min(0.4))
+    });
+    lab_mix(bg, color, amount)
+}
+
 fn lab_mix(a: Color, b: Color, amount: f32) -> Color {
-    let (r, g, blue) = components(a);
-    let a: Xyz<D65, f32> = Xyz::from_color(Srgb::new(r, g, blue).into_format::<f32>());
-    let a: Xyz<D50, f32> = a.adapt_into_unclamped();
-    let a = Lab::from_color(a);
-    let (r, g, blue) = components(b);
-    let b: Xyz<D65, f32> = Xyz::from_color(Srgb::new(r, g, blue).into_format::<f32>());
-    let b: Xyz<D50, f32> = b.adapt_into_unclamped();
-    let b = Lab::from_color(b);
+    let a = lab(a);
+    let b = lab(b);
     let mixed: Xyz<D50, f32> = Xyz::from_color(a.mix(b, amount));
     let adapted: Xyz<D65, f32> = mixed.adapt_into_unclamped();
     let color: Srgb<u8> = Srgb::from_color(adapted).into_format();

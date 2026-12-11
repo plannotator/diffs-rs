@@ -963,6 +963,49 @@ fn a_theme_files_alpha_is_blended_over_its_background_and_bad_colors_are_skipped
 }
 
 #[test]
+fn a_theme_files_gray_git_colors_do_not_tint_changed_lines_like_unchanged_ones() {
+    // As in Slack Ochin, Gruvbox and Rosé Pine: Git colors that are white, the text color or
+    // a gray. The next keys give green and red, and the light tints stay visible.
+    let theme = CustomTheme::from_json(
+        r##"{
+          "colors": {
+            "editor.background": "#ffffff",
+            "editor.foreground": "#202020",
+            "gitDecoration.addedResourceForeground": "#3c3836",
+            "editorGutter.addedBackground": "#6e915f",
+            "gitDecoration.deletedResourceForeground": "#FFF",
+            "terminal.ansiRed": "#d7474b"
+          }
+        }"##,
+    )
+    .unwrap();
+    let mut host = Host::new();
+    let area = host.area;
+    host.engine.execute(Command::ToggleTheme).unwrap();
+    host.engine.set_theme(Some(theme)).unwrap();
+    let buffer = host.settle();
+    let at = |text: &str| {
+        let y = find(&buffer, area, text);
+        let row = line(&buffer, y, area.x, area.right());
+        let x = area.x + row[..row.find(text).unwrap()].chars().count() as u16;
+        let Color::Rgb(r, g, b) = buffer[(x, y)].bg else {
+            panic!("{text}")
+        };
+        (i32::from(r), i32::from(g), i32::from(b))
+    };
+    let context = at("fn end() {}");
+    let added = at("let extra = true;");
+    let deleted = at("let short = 0;");
+    assert!(added.1 > added.0 && added.1 > added.2, "{added:?}");
+    assert!(deleted.0 > deleted.1 && deleted.0 > deleted.2, "{deleted:?}");
+    // At least as far from the unchanged lines as the built-in light theme's tints.
+    for (r, g, b) in [added, deleted] {
+        let distance = (r - context.0).abs() + (g - context.1).abs() + (b - context.2).abs();
+        assert!(distance >= 20, "{distance}");
+    }
+}
+
+#[test]
 fn cursor_row_and_row_at_name_the_file_on_every_row_of_a_host_pane() {
     let mut host = Host::open(&patch("after"), false);
     let buffer = host.settle();

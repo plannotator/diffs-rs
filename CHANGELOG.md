@@ -3,7 +3,7 @@
 All notable changes to `diffs-rs` are recorded here. The forked crates in
 `crates/` keep their own changelogs.
 
-## Unreleased
+## 0.2.9 - 2026-12-11
 
 ### Added
 

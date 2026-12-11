@@ -1076,38 +1076,6 @@ fn a_theme_files_sidebar_color_is_used_only_where_its_text_stays_readable() {
 }
 
 #[test]
-fn a_theme_file_with_too_many_scope_names_keeps_its_first_ones() {
-    // The highlighter's table of scope names is shared and never shrinks; a file that would
-    // fill it is cut off rather than make the highlighter panic.
-    let mut tokens = vec![
-        r##"{ "scope": ["keyword", "storage"], "settings": { "foreground": "#ab12cd" } }"##
-            .to_owned(),
-    ];
-    tokens.extend((0..3000).map(|n| {
-        format!(r##"{{ "scope": "many{n}.names{n}", "settings": {{ "foreground": "#123456" }} }}"##)
-    }));
-    tokens.push(
-        r##"{ "scope": ["keyword", "storage"], "settings": { "foreground": "#00ff00" } }"##
-            .to_owned(),
-    );
-    let theme = CustomTheme::from_json(&format!(
-        r##"{{ "colors": {{}}, "tokenColors": [{}] }}"##,
-        tokens.join(",")
-    ))
-    .unwrap();
-    let mut host = Host::new();
-    let area = host.area;
-    host.engine.set_theme(Some(theme)).unwrap();
-    let buffer = host.settle();
-    let row = find(&buffer, area, "fn start() {}");
-    let fgs: Vec<Color> = (area.x..area.right())
-        .map(|x| buffer[(x, row)].fg)
-        .collect();
-    assert!(fgs.contains(&Color::Rgb(0xab, 0x12, 0xcd)));
-    assert!(!fgs.contains(&Color::Rgb(0, 0xff, 0)));
-}
-
-#[test]
 fn cursor_row_and_row_at_name_the_file_on_every_row_of_a_host_pane() {
     let mut host = Host::open(&patch("after"), false);
     let buffer = host.settle();

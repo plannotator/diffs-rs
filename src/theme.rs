@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     str::FromStr,
+    sync::{LazyLock, Mutex, PoisonError},
 };
 
 use anyhow::Result;
@@ -61,8 +62,8 @@ struct ThemeData {
     colors: HashMap<String, serde_json::Value>,
     #[serde(rename = "tokenColors", default, deserialize_with = "tokens")]
     tokens: Vec<Token>,
-    /// `dark`, `light`, `hcDark` or `hcLight`; read as JSON so that another value is not an
-    /// error.
+    /// `dark`, `light`, `hc`, `hcDark` or `hcLight`; read as JSON so that another value is not
+    /// an error.
     #[serde(rename = "type", default)]
     kind: serde_json::Value,
 }
@@ -123,8 +124,28 @@ impl CustomTheme {
     }
 }
 
-/// How many distinct scope names a theme file's `tokenColors` may use; see [`build`].
-const SCOPE_NAMES: usize = 4096;
+/// The highlighter keeps every scope atom it reads (a dot-separated part of a scope name) for
+/// as long as the process runs, in one table of 65,533 that the grammars share, and panics
+/// when a grammar loaded later can't add to it. Theme files, all of them together over the
+/// life of the process, may add at most `THEME_ATOM_BUDGET` atoms; a token entry that would
+/// go past it is left out and the theme still loads. 8,192 is 10 times the 760 atoms that
+/// the 65 Shiki themes use together, and leaves over 57,000 for the bundled grammars, which
+/// use about 2,900.
+const THEME_ATOM_BUDGET: usize = 8192;
+
+/// The atoms theme files have added, for `THEME_ATOM_BUDGET`.
+static THEME_ATOMS: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+
+/// The atoms `ScopeSelectors::from_str` adds to the highlighter's table for `selectors`, split
+/// as it splits them: selectors at `,` and `|`, exclusions at ` -`, scopes at whitespace,
+/// and atoms at `.` after trailing dots are trimmed.
+fn atoms(selectors: &str) -> impl Iterator<Item = &str> {
+    selectors
+        .split([',', '|'])
+        .flat_map(|selector| selector.split(" -"))
+        .flat_map(str::split_whitespace)
+        .flat_map(|scope| scope.trim_end_matches('.').split('.'))
+}
 
 /// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, and its alpha (255 when it has none).
 fn rgba(value: &str) -> Result<(Color, u8)> {
@@ -261,10 +282,7 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
     let mut syntax = Theme::default();
     syntax.settings.foreground = Some(syntect_color(fg));
     syntax.settings.background = Some(syntect_color(bg));
-    // The highlighter keeps every scope name it reads for as long as the process runs, in one
-    // table of about 65,000 that the grammars share, and panics when a grammar can't add to
-    // it. A theme file's names stop at `SCOPE_NAMES`; the largest Shiki theme has 300.
-    let mut names = HashSet::new();
+    let mut budget = custom.then(|| THEME_ATOMS.lock().unwrap_or_else(PoisonError::into_inner));
     for token in &data.tokens {
         let scopes = match &token.scope {
             serde_json::Value::String(s) => s.clone(),
@@ -275,24 +293,24 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
                 .join(","),
             _ => continue,
         };
-        if custom {
-            names.extend(
-                scopes
-                    .split(|c: char| {
-                        c == '.' || c == ',' || c.is_whitespace() || "()|&".contains(c)
-                    })
-                    .filter(|name| !name.is_empty())
-                    .map(str::to_owned),
-            );
-            if names.len() > SCOPE_NAMES {
-                break;
-            }
-        }
         // An entry whose color or scope the diff can't read is left out, not the theme.
-        let Some(fg) = token.settings.get("foreground").and_then(|fg| fg.as_str()) else {
+        let Some(Ok(fg)) = token
+            .settings
+            .get("foreground")
+            .and_then(|fg| fg.as_str())
+            .map(rgba)
+        else {
             continue;
         };
-        let (Ok(fg), Ok(scope)) = (rgba(fg), ScopeSelectors::from_str(&scopes)) else {
+        if let Some(known) = &mut budget {
+            let atoms: HashSet<&str> = atoms(&scopes).collect();
+            let new = atoms.iter().filter(|atom| !known.contains(**atom)).count();
+            if known.len() + new > THEME_ATOM_BUDGET {
+                continue;
+            }
+            known.extend(atoms.into_iter().map(str::to_owned));
+        }
+        let Ok(scope) = ScopeSelectors::from_str(&scopes) else {
             continue;
         };
         syntax.scopes.push(ThemeItem {

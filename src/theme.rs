@@ -1,4 +1,7 @@
-use std::{collections::HashMap, str::FromStr};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
 use anyhow::Result;
 use palette::{
@@ -84,6 +87,9 @@ impl CustomTheme {
         })
     }
 }
+
+/// How many distinct scope names a theme file's `tokenColors` may use; see [`build`].
+const SCOPE_NAMES: usize = 4096;
 
 /// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`, and its alpha (255 when it has none).
 fn rgba(value: &str) -> Result<(Color, u8)> {
@@ -189,7 +195,8 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
         "terminal.ansiBlue",
     ])?);
     let dark = appearance == Appearance::Dark;
-    let least = (!std::ptr::eq(data, pierre)).then_some(dark);
+    let custom = !std::ptr::eq(data, pierre);
+    let least = custom.then_some(dark);
     let add_bg = tint(bg, added, if dark { 0.20 } else { 0.12 }, least);
     let del_bg = tint(bg, deleted, if dark { 0.20 } else { 0.12 }, least);
     let colors = Colors {
@@ -222,6 +229,10 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
     let mut syntax = Theme::default();
     syntax.settings.foreground = Some(syntect_color(fg));
     syntax.settings.background = Some(syntect_color(bg));
+    // The highlighter keeps every scope name it reads for as long as the process runs, in one
+    // table of about 65,000 that the grammars share, and panics when a grammar can't add to
+    // it. A theme file's names stop at `SCOPE_NAMES`; the largest Shiki theme has 300.
+    let mut names = HashSet::new();
     for token in &data.tokens {
         let scopes = match &token.scope {
             serde_json::Value::String(s) => s.clone(),
@@ -232,6 +243,19 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
                 .join(","),
             _ => continue,
         };
+        if custom {
+            names.extend(
+                scopes
+                    .split(|c: char| {
+                        c == '.' || c == ',' || c.is_whitespace() || "()|&".contains(c)
+                    })
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+            );
+            if names.len() > SCOPE_NAMES {
+                break;
+            }
+        }
         // An entry whose color or scope the diff can't read is left out, not the theme.
         let Some(fg) = token.settings.get("foreground").and_then(|fg| fg.as_str()) else {
             continue;

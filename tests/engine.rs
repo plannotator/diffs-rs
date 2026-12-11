@@ -1006,6 +1006,32 @@ fn a_theme_files_gray_git_colors_do_not_tint_changed_lines_like_unchanged_ones()
 }
 
 #[test]
+fn a_theme_files_sidebar_color_is_used_only_where_its_text_stays_readable() {
+    // Slack Ochin has a dark sidebar beside a white editor; the header's text is the editor's.
+    for (side, used) in [("#f0f0f0", true), ("#2d3e4c", false)] {
+        let theme = CustomTheme::from_json(&format!(
+            r##"{{ "colors": {{
+              "editor.background": "#ffffff",
+              "editor.foreground": "#000000",
+              "sideBar.background": "{side}"
+            }} }}"##
+        ))
+        .unwrap();
+        let mut host = Host::new();
+        host.engine.execute(Command::ToggleTheme).unwrap();
+        host.engine.set_theme(Some(theme)).unwrap();
+        let buffer = host.settle();
+        let header = buffer[(host.area.x, host.area.y)].bg;
+        let expected = if used {
+            Color::Rgb(0xf0, 0xf0, 0xf0)
+        } else {
+            Color::Rgb(0xff, 0xff, 0xff)
+        };
+        assert_eq!(header, expected, "{side}");
+    }
+}
+
+#[test]
 fn cursor_row_and_row_at_name_the_file_on_every_row_of_a_host_pane() {
     let mut host = Host::open(&patch("after"), false);
     let buffer = host.settle();

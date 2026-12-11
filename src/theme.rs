@@ -200,7 +200,12 @@ fn build(data: &ThemeData, pierre: &ThemeData, appearance: Appearance) -> Result
         dim: own(&["editorLineNumber.foreground"])
             .map(over)
             .unwrap_or_else(|| lab_mix(bg, fg, 0.45)),
-        chrome: own(&["sideBar.background"]).map(over).unwrap_or(bg),
+        // Text on it is the editor's text color, so a sidebar much darker or lighter than the
+        // editor (as in Slack Ochin) is not used.
+        chrome: own(&["sideBar.background"])
+            .map(over)
+            .filter(|side| (lab(*side).l - lab(bg).l).abs() <= 25.0)
+            .unwrap_or(bg),
         accent,
         // The terminal blue matches the modified accent in dark and is darker in light, where
         // the accent is too faint for a single status letter on the sidebar background.
